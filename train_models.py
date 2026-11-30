@@ -152,14 +152,20 @@ def pretrain_no_reconstruction(model, x, adjs, edge_index, args):
         model.train()
         masked, _ = mask_features(x, args.mask_rate)
         opt.zero_grad(set_to_none=True)
-        _, z, views, _ = model(masked, adjs)
-        branch_losses = [contrastive(views[v], edge_index[v], x.shape[0]) for v in VIEWS]
-        fused_losses = [contrastive(z, edge_index[v], x.shape[0]) for v in VIEWS]
-        loss = torch.stack(branch_losses + fused_losses).mean()
+        # Keep the full forward pass and its dropout draws; only the objective changes.
+        _, _, views, _ = model(masked, adjs)
+        branch_losses = [
+            contrastive(views[v], edge_index[v], x.shape[0],
+                        sample_size=args.contrast_edges_per_graph, temperature=args.temperature)
+            for v in VIEWS
+        ]
+        branch_loss = torch.stack(branch_losses).mean()
+        loss = args.lambda_contrast * branch_loss
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
         opt.step()
-        rows.append({"epoch": epoch, "contrastive_loss": float(loss.detach())})
+        rows.append({"epoch": epoch, "contrastive_loss": float(branch_loss.detach()),
+                     "pretrain_total_loss": float(loss.detach())})
     return pd.DataFrame(rows)
 
 
